@@ -19,6 +19,7 @@ import { useStandbyOrders, StandbyOrder } from '../utils/standbyOrders';
 import { roundCOP } from '../utils/currencyRounding';
 import { areProteinsDefault, getCleanItemNote, normalizeProteinName, formatRemovedIngredients } from '../utils/burgerProteins';
 import { isCustomizableProduct, isDrinkProduct } from '../utils/productClassifier';
+import { isBasilicoApk } from '../utils/apkEnv';
 
 import {
   IoReaderOutline,
@@ -75,6 +76,7 @@ export const MeseroPage: React.FC = () => {
       if (!isNaN(tNum)) {
         setActiveOrderTarget({ type: 'mesa', tableNumber: tNum, title: `Mesa #${tNum}` });
         setShowDeliveryConfig(false);
+        setTargetPrinter('cocina');
       }
     }
   }, [searchParams]);
@@ -93,6 +95,8 @@ export const MeseroPage: React.FC = () => {
   const [sentAlert, setSentAlert] = useState<string | null>(null);
   const [orderError, setOrderError] = useState<string | null>(null);
   const [targetPrinter, setTargetPrinter] = useState<'cocina' | 'caja' | 'ambas' | 'ninguna'>('cocina');
+  const isApk = isBasilicoApk();
+  const isApkMeseroMesa = isApk && userSession?.role === 'mesero' && activeOrderTarget?.type === 'mesa';
 
   // Modals for Products
   const [selectedBurger, setSelectedBurger] = useState<Product | null>(null);
@@ -194,6 +198,7 @@ export const MeseroPage: React.FC = () => {
     setKitchenNotes('');
     setDeliveryFeeUSD(type === 'delivery' ? 1.0 : 0);
     setShowDeliveryConfig(type === 'delivery');
+    setTargetPrinter('cocina');
     setOrderError(null);
     setMobileOrderTab('catalog');
   };
@@ -523,6 +528,7 @@ export const MeseroPage: React.FC = () => {
     setOrderError(null);
 
     try {
+      const effectiveTargetPrinter = isApkMeseroMesa ? 'cocina' : targetPrinter;
       await createOrder({
         type: activeOrderTarget.type,
         tableNumber: activeOrderTarget.tableNumber,
@@ -532,7 +538,7 @@ export const MeseroPage: React.FC = () => {
         totalUSD: cartTotalUSD,
         deliveryFeeUSD: effectiveDeliveryFee,
         shift: userSession?.shift || 'ambos',
-        targetPrinter,
+        targetPrinter: effectiveTargetPrinter,
         standbyDraftId: activeStandbyDraftId || undefined,
       } as any);
 
@@ -573,7 +579,7 @@ export const MeseroPage: React.FC = () => {
       customerName: customerName.trim() || undefined,
       kitchenNotes: kitchenNotes.trim() || undefined,
       deliveryFeeUSD: showDeliveryConfig ? deliveryFeeUSD : 0,
-      targetPrinter,
+      targetPrinter: isApkMeseroMesa ? 'cocina' : targetPrinter,
       cartItems,
       shift: userSession?.shift || 'ambos',
     });
@@ -596,7 +602,8 @@ export const MeseroPage: React.FC = () => {
     setCustomerName(standbyOrder.customerName || '');
     setKitchenNotes(standbyOrder.kitchenNotes || '');
     setDeliveryFeeUSD(standbyOrder.deliveryFeeUSD || (standbyOrder.target.type === 'delivery' ? 1.0 : 0));
-    setTargetPrinter(standbyOrder.targetPrinter || 'cocina');
+    const forceCocina = isApk && userSession?.role === 'mesero' && standbyOrder.target.type === 'mesa';
+    setTargetPrinter(forceCocina ? 'cocina' : (standbyOrder.targetPrinter || 'cocina'));
     setShowDeliveryConfig(standbyOrder.target.type === 'delivery');
     setIsStandbyModalOpen(false);
   };
@@ -1480,6 +1487,7 @@ export const MeseroPage: React.FC = () => {
                   </div>
 
                   {/* Selector de Impresora al Enviar Pedido */}
+                  {!isApkMeseroMesa && (
                   <div className="pt-2 border-t border-gray-200 space-y-1.5">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-black uppercase tracking-wider text-gray-800 flex items-center gap-1.5">
@@ -1518,6 +1526,7 @@ export const MeseroPage: React.FC = () => {
                       ))}
                     </div>
                   </div>
+                  )}
 
                   <button
                     type="button"

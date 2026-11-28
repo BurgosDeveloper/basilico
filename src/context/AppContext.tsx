@@ -16,6 +16,7 @@ import {
   DualPrintersConfig,
 } from '../data/mockData';
 import { StandbyOrder, setLocalStandbyOrders, getStandbyOrders } from '../utils/standbyOrders';
+import { isBasilicoApk } from '../utils/apkEnv';
 
 export type UserRole = 'mesero' | 'caja' | 'cocina' | 'admin';
 
@@ -317,7 +318,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (userSession?.sessionToken) {
       headers.set('Authorization', `Bearer ${userSession.sessionToken}`);
       headers.set('x-basilico-session', userSession.sessionToken);
-      headers.set('x-basilico-session', userSession.sessionToken);
+    }
+    if (isBasilicoApk()) {
+      headers.set('x-basilico-apk', '1');
     }
     return fetch(url, { ...options, headers }).then((res) => {
       if (res.status === 401 && typeof window !== 'undefined') {

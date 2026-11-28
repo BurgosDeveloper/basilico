@@ -7,6 +7,7 @@ import { DrinkSelectorModal, DrinkOrderConfirmationItem } from './DrinkSelectorM
 import { DeliveryConfigPanel } from './DeliveryConfigPanel';
 import { areProteinsDefault, getCleanItemNote, normalizeProteinName, formatRemovedIngredients } from '../../utils/burgerProteins';
 import { isCustomizableProduct } from '../../utils/productClassifier';
+import { isBasilicoApk } from '../../utils/apkEnv';
 import {
   saveStandbyOrder,
   removeStandbyOrder,
@@ -73,6 +74,7 @@ export const OrderCreateView: React.FC<OrderCreateViewProps> = ({
   const [targetPrinter, setTargetPrinter] = useState<'cocina' | 'caja' | 'ambas' | 'ninguna'>(
     (initialStandbyOrder?.targetPrinter as any) || 'cocina'
   );
+  const isApkMeseroMesa = isBasilicoApk() && userSession?.role === 'mesero' && target.type === 'mesa';
 
   useEffect(() => {
     if (initialStandbyOrder) {
@@ -82,9 +84,9 @@ export const OrderCreateView: React.FC<OrderCreateViewProps> = ({
       setKitchenNotes(initialStandbyOrder.kitchenNotes || '');
       setDeliveryFeeUSD(initialStandbyOrder.deliveryFeeUSD ?? (initialStandbyOrder.target.type === 'delivery' ? 1.0 : 0));
       setShowDeliveryConfig(initialStandbyOrder.target.type === 'delivery');
-      setTargetPrinter((initialStandbyOrder.targetPrinter as any) || 'cocina');
+      setTargetPrinter(isApkMeseroMesa ? 'cocina' : ((initialStandbyOrder.targetPrinter as any) || 'cocina'));
     }
-  }, [initialStandbyOrder]);
+  }, [initialStandbyOrder, isApkMeseroMesa]);
 
   // Modales de Productos
   const [selectedBurger, setSelectedBurger] = useState<Product | null>(null);
@@ -463,7 +465,7 @@ export const OrderCreateView: React.FC<OrderCreateViewProps> = ({
         totalUSD: cartTotalUSD,
         deliveryFeeUSD: effectiveDeliveryFee,
         shift: userSession?.shift || 'ambos',
-        targetPrinter,
+        targetPrinter: isApkMeseroMesa ? 'cocina' : targetPrinter,
         standbyDraftId: activeStandbyDraftId || undefined,
       } as any);
 
@@ -495,7 +497,7 @@ export const OrderCreateView: React.FC<OrderCreateViewProps> = ({
       customerName: customerName.trim() || undefined,
       kitchenNotes: kitchenNotes.trim() || undefined,
       deliveryFeeUSD: showDeliveryConfig ? deliveryFeeUSD : 0,
-      targetPrinter,
+      targetPrinter: isApkMeseroMesa ? 'cocina' : targetPrinter,
       cartItems,
       shift: userSession?.shift || 'ambos',
     });
@@ -960,6 +962,7 @@ export const OrderCreateView: React.FC<OrderCreateViewProps> = ({
             </div>
 
             {/* Selector de Impresora */}
+            {!isApkMeseroMesa && (
             <div className="pt-2 border-t border-gray-200 space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-black uppercase tracking-wider text-gray-800 flex items-center gap-1.5">
@@ -998,6 +1001,7 @@ export const OrderCreateView: React.FC<OrderCreateViewProps> = ({
                 ))}
               </div>
             </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button

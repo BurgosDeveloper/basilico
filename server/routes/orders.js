@@ -10,6 +10,11 @@ const { getRatesForShift } = require('../helpers/exchangeRates');
 const { printKitchenTicket, printKitchenAdditionTicket, printReceiptTicket, isKitchenItem, areProteinsDefault } = require('../helpers/thermalPrinter');
 const { syncOrdersAndTables, emitToShift } = require('../helpers/shiftSync');
 
+function isApkRequest(req) {
+  const ua = String(req?.headers?.['user-agent'] || '');
+  return /BasilicoTablet/i.test(ua) || req?.headers?.['x-basilico-apk'] === '1';
+}
+
 async function assertOrderAccess(executor, user, orderId) {
   const { rows } = await executor.query(`SELECT shift FROM orders WHERE id = $1`, [orderId]);
   if (!rows[0]) {
@@ -192,13 +197,17 @@ module.exports = function(io) {
       }
 
       console.log(`✅ [COMANDA REGISTRADA OK] ${createdOrder.orderNumber} enviada a WebSocket`);
-      if (requiresKitchen && targetPrinter !== 'ninguna') {
-        void printKitchenTicket(createdOrder, targetPrinter || 'cocina', io)
+      const effectiveTargetPrinter =
+        (isApkRequest(req) && req.user?.role === 'mesero' && (type || 'mesa') === 'mesa')
+          ? 'cocina'
+          : (targetPrinter || 'cocina');
+      if (requiresKitchen && effectiveTargetPrinter !== 'ninguna') {
+        void printKitchenTicket(createdOrder, effectiveTargetPrinter, io)
           .then((result) => {
             if (result.fallback) {
               console.log(`🚨 [RESPALDO EN CAJA] Comanda ${createdOrder.orderNumber} impresa en CAJA con alerta para cocina`);
             } else if (result.printed) {
-              console.log(`🖨️ [COMANDA IMPRESA] ${createdOrder.orderNumber} en ${targetPrinter || 'cocina'} (${result.copies} copia${result.copies === 1 ? '' : 's'})`);
+              console.log(`🖨️ [COMANDA IMPRESA] ${createdOrder.orderNumber} en ${effectiveTargetPrinter} (${result.copies} copia${result.copies === 1 ? '' : 's'})`);
             } else if (!result.printed && result.reason !== 'no_kitchen_items') {
               console.error(`⚠️ [IMPRESIÓN FALLIDA] ${createdOrder.orderNumber}: ${result.reason || 'no_printer_available'}`);
               io.emit('order:print_failed', {
@@ -1495,13 +1504,17 @@ module.exports = function(io) {
       const updatedOrder = updatedOrdersList.find((o) => o.id === id);
 
       // Impresión térmica selectiva según destino
-      if (kitchenItemsAdded.length > 0 && updatedOrder && targetPrinter !== 'ninguna') {
+      const effectiveTargetPrinter =
+        (isApkRequest(req) && req.user?.role === 'mesero' && order.type === 'mesa')
+          ? 'cocina'
+          : (targetPrinter || 'cocina');
+      if (kitchenItemsAdded.length > 0 && updatedOrder && effectiveTargetPrinter !== 'ninguna') {
         try {
-          const addResult = await printKitchenAdditionTicket(updatedOrder, addedItems, targetPrinter, io);
+          const addResult = await printKitchenAdditionTicket(updatedOrder, addedItems, effectiveTargetPrinter, io);
           if (addResult?.fallback) {
             console.log(`🚨 [RESPALDO EN CAJA] Ticket adición #${order.order_number} impreso en CAJA con alerta para cocina`);
           } else if (addResult?.printed) {
-            console.log(`🖨️ [TICKET ADICIÓN] Impreso exitosamente para comanda #${order.order_number} en destino: ${targetPrinter}`);
+            console.log(`🖨️ [TICKET ADICIÓN] Impreso exitosamente para comanda #${order.order_number} en destino: ${effectiveTargetPrinter}`);
           } else if (!addResult?.printed && addResult?.reason !== 'no_kitchen_items') {
             console.error(`⚠️ [TICKET ADICIÓN FALLIDO] #${order.order_number}: ${addResult?.reason || 'no_printer_available'}`);
             io.emit('order:print_failed', {

@@ -9,6 +9,7 @@ import { AdminPinModal } from './AdminPinModal';
 import { roundCOP } from '../utils/currencyRounding';
 import { areProteinsDefault, getCleanItemNote, normalizeProteinName, formatRemovedIngredients } from '../utils/burgerProteins';
 import { isCustomizableProduct, isDrinkProduct } from '../utils/productClassifier';
+import { isBasilicoApk } from '../utils/apkEnv';
 import {
   IoClose,
   IoAdd,
@@ -44,6 +45,7 @@ export const OrderAppendModal: React.FC<OrderAppendModalProps> = ({
   const [error, setError] = useState<string>('');
   const [successToast, setSuccessToast] = useState<string>('');
   const [targetPrinter, setTargetPrinter] = useState<'cocina' | 'caja' | 'ambas' | 'ninguna'>('cocina');
+  const isApkMeseroMesa = isBasilicoApk() && userSession?.role === 'mesero' && order?.type === 'mesa';
 
   // Estado para hamburguesa seleccionada (personalización INLINE, idéntica a MeseroPage)
   const [selectedBurger, setSelectedBurger] = useState<Product | null>(null);
@@ -87,6 +89,7 @@ export const OrderAppendModal: React.FC<OrderAppendModalProps> = ({
       setDeliveryFeeUSD(order?.deliveryFeeUSD || 0);
       setCustomerName(order?.customerName || '');
       setKitchenNotes(order?.kitchenNotes || '');
+      setTargetPrinter('cocina');
       setShowDeliveryConfig(order?.type === 'delivery');
     }
   }, [isOpen, order?.id, order?.deliveryFeeUSD, order?.type, order?.customerName, order?.kitchenNotes]);
@@ -493,7 +496,7 @@ export const OrderAppendModal: React.FC<OrderAppendModalProps> = ({
         order.id,
         itemsToAdd,
         removedItemIds,
-        targetPrinter,
+        isApkMeseroMesa ? 'cocina' : targetPrinter,
         effectiveDeliveryFee,
         customerName,
         kitchenNotes
@@ -1096,6 +1099,7 @@ export const OrderAppendModal: React.FC<OrderAppendModalProps> = ({
               </div>
 
               {/* Selector de Impresora al Adicionar */}
+              {!isApkMeseroMesa && (
               <div className="pt-2 border-t border-gray-100 space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-black uppercase tracking-wider text-gray-800 flex items-center gap-1.5">
@@ -1134,6 +1138,7 @@ export const OrderAppendModal: React.FC<OrderAppendModalProps> = ({
                   ))}
                 </div>
               </div>
+              )}
 
               <div className="pt-2 flex items-center gap-2">
                 <button

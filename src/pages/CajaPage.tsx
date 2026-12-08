@@ -537,6 +537,18 @@ export const CajaPage: React.FC = () => {
             <span>REPORTES & CIERRE</span>
           </button>
 
+          <button
+            onClick={() => handleSelectSubTab('impresoras')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${
+              activeSubTab === 'impresoras'
+                ? 'bg-yellow-400 text-black border border-yellow-500 shadow-xs'
+                : 'bg-white hover:bg-gray-100 text-gray-700 border border-gray-200'
+            }`}
+          >
+            <IoPrintOutline />
+            <span>IMPRESORAS</span>
+          </button>
+
           {filteredStandbyOrders.length > 0 && (
             <button
               type="button"
@@ -2247,7 +2259,7 @@ export const CajaPage: React.FC = () => {
       )}
 
       {activeSubTab === 'impresoras' && (
-        <div className="pt-2">
+        <div className="flex-1 min-h-0 overflow-y-auto pr-1 pb-6 pt-2">
           <PrinterSettingsPanel />
         </div>
       )}

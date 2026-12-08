@@ -635,7 +635,7 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
               <button
                 type="button"
                 disabled={page <= 1 || isLoading}
-                onClick={() => doSearch(page - 1)}
+                onClick={() => doSearch(page - 1, { enablePrint: canPrintSearch })}
                 className="p-1 rounded-lg bg-gray-100 border border-gray-300 hover:bg-gray-200 disabled:opacity-40 cursor-pointer"
                 title="Página anterior"
               >
@@ -644,7 +644,7 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
               <button
                 type="button"
                 disabled={page >= summary.totalPages || isLoading}
-                onClick={() => doSearch(page + 1)}
+                onClick={() => doSearch(page + 1, { enablePrint: canPrintSearch })}
                 className="p-1 rounded-lg bg-gray-100 border border-gray-300 hover:bg-gray-200 disabled:opacity-40 cursor-pointer"
                 title="Página siguiente"
               >
@@ -868,7 +868,7 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
               <button
                 type="button"
                 disabled={page <= 1 || isLoading}
-                onClick={() => doSearch(page - 1)}
+                onClick={() => doSearch(page - 1, { enablePrint: canPrintSearch })}
                 className="px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 border border-gray-300 font-bold text-xs flex items-center gap-1 disabled:opacity-40 cursor-pointer"
               >
                 <IoChevronBack /> Anterior
@@ -876,7 +876,7 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
               <button
                 type="button"
                 disabled={page >= summary.totalPages || isLoading}
-                onClick={() => doSearch(page + 1)}
+                onClick={() => doSearch(page + 1, { enablePrint: canPrintSearch })}
                 className="px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 border border-gray-300 font-bold text-xs flex items-center gap-1 disabled:opacity-40 cursor-pointer"
               >
                 Siguiente <IoChevronForward />

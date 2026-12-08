@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import { DualPrintersConfig } from '../data/mockData';
 import {
@@ -35,28 +35,43 @@ export const PrinterSelectModal: React.FC<PrinterSelectModalProps> = ({
   const [selectedTarget, setSelectedTarget] = useState<'cocina' | 'caja' | 'ambas'>(defaultTarget);
   const [isPrinting, setIsPrinting] = useState(false);
   const [error, setError] = useState('');
+  const wasOpenRef = useRef(false);
+  const getPrintersConfigRef = useRef(getPrintersConfig);
+  getPrintersConfigRef.current = getPrintersConfig;
 
   useEffect(() => {
-    if (isOpen) {
-      setError('');
-      setSelectedTarget(defaultTarget);
-      void getPrintersConfig()
-        .then((cfg) => {
-          setPrintersConfig(cfg);
-          if (only80mm && cfg) {
-            const cocina80 = Boolean(cfg.cocina?.enabled && (cfg.cocina?.paperWidth || '80mm') === '80mm');
-            const caja80 = Boolean(cfg.caja?.enabled && (cfg.caja?.paperWidth || '80mm') === '80mm');
-            if (defaultTarget === 'caja' && !caja80 && cocina80) setSelectedTarget('cocina');
-            else if (defaultTarget === 'cocina' && !cocina80 && caja80) setSelectedTarget('caja');
-            else if (defaultTarget === 'ambas' && !(cocina80 && caja80)) {
-              if (cocina80) setSelectedTarget('cocina');
-              else if (caja80) setSelectedTarget('caja');
-            }
-          }
-        })
-        .catch(() => {});
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
     }
-  }, [isOpen, defaultTarget, only80mm, getPrintersConfig]);
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
+
+    let cancelled = false;
+    setError('');
+    setSelectedTarget(defaultTarget);
+    void getPrintersConfigRef.current()
+      .then((cfg) => {
+        if (cancelled) return;
+        setPrintersConfig(cfg);
+        if (only80mm && cfg) {
+          const cocina80 = Boolean(cfg.cocina?.enabled && (cfg.cocina?.paperWidth || '80mm') === '80mm');
+          const caja80 = Boolean(cfg.caja?.enabled && (cfg.caja?.paperWidth || '80mm') === '80mm');
+          if (defaultTarget === 'caja' && !caja80 && cocina80) setSelectedTarget('cocina');
+          else if (defaultTarget === 'cocina' && !cocina80 && caja80) setSelectedTarget('caja');
+          else if (defaultTarget === 'ambas' && !(cocina80 && caja80)) {
+            if (cocina80) setSelectedTarget('cocina');
+            else if (caja80) setSelectedTarget('caja');
+          }
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      wasOpenRef.current = false;
+    };
+  }, [isOpen, defaultTarget, only80mm]);
 
   if (!isOpen) return null;
 

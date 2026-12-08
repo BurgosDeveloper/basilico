@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import { DualPrintersConfig } from '../data/mockData';
 import {
@@ -40,14 +40,20 @@ export const PrinterSettingsPanel: React.FC = () => {
   const [printersFeedback, setPrintersFeedback] = useState('');
   const [printersError, setPrintersError] = useState('');
   const [testingPrinterKey, setTestingPrinterKey] = useState<string | null>(null);
+  const getPrintersConfigRef = useRef(getPrintersConfig);
+  getPrintersConfigRef.current = getPrintersConfig;
 
   useEffect(() => {
-    void getPrintersConfig()
+    let cancelled = false;
+    void getPrintersConfigRef.current()
       .then((cfg) => {
-        if (cfg) setPrintersConfig(cfg);
+        if (!cancelled && cfg) setPrintersConfig(cfg);
       })
       .catch(() => {});
-  }, [getPrintersConfig]);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto">

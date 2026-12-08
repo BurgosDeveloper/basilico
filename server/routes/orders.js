@@ -706,7 +706,7 @@ module.exports = function(io) {
       await assertOrderAccess(client, req.user, id);
 
       const { rows: orderRows } = await client.query(
-        `SELECT id, order_number, type, table_number, payment_status, total_usd, shift, paid_amount_usd FROM orders WHERE id = $1 FOR UPDATE`,
+        `SELECT id, order_number, type, table_number, payment_status, total_usd, shift, paid_amount_usd, cop_rate_at_payment FROM orders WHERE id = $1 FOR UPDATE`,
         [id]
       );
       if (orderRows.length === 0) {
@@ -743,8 +743,11 @@ module.exports = function(io) {
           [id]
         );
       } else {
+        const copRateOrd = Number(ord.cop_rate_at_payment) || 3950;
+        const hasCop = paymentRows.some((p) => Number(p.cash_tendered_cop) > 0 || Number(p.change_given_cop) > 0);
+        const maxChangeToleranceUSD = Math.max(0.05, hasCop && copRateOrd > 0 ? 1000 / copRateOrd : 0.05);
         const pendingChangeUSD = Math.max(0, totals.tenderedUSD - totalUSD - totals.changeGivenUSD);
-        if (effectivePaid >= (totalUSD - 0.05) && effectivePaid > 0 && pendingChangeUSD <= 0.05) {
+        if (effectivePaid >= (totalUSD - 0.05) && effectivePaid > 0 && pendingChangeUSD <= maxChangeToleranceUSD) {
           nextPaymentStatus = 'pagado';
           nextPaidAmount = Math.min(effectivePaid, totalUSD);
         } else if (effectivePaid > 0.05) {
@@ -904,9 +907,13 @@ module.exports = function(io) {
           const { rows: paymentRows } = await query('SELECT * FROM order_payments WHERE order_id = $1 ORDER BY created_at ASC', [id]);
           const fallbackTotals = paymentHistoryTotals(paymentRows);
           const fallbackTotalUSD = parseFloat(ord.total_usd) || 0;
-          const fallbackPendingChange = (Boolean(ord.archived_at) || (ord.status === 'entregada' && ord.payment_status === 'pagado'))
+          const fallbackCopRate = parseFloat(ord.cop_rate_at_payment) || 3950;
+          const fallbackHasCop = paymentRows.some((p) => Number(p.cash_tendered_cop) > 0 || Number(p.change_given_cop) > 0);
+          const fallbackTol = Math.max(0.05, fallbackHasCop && fallbackCopRate > 0 ? 1000 / fallbackCopRate : 0.05);
+          const rawFallbackChange = (Boolean(ord.archived_at) || (ord.status === 'entregada' && ord.payment_status === 'pagado'))
             ? 0
             : Math.max(0, fallbackTotals.tenderedUSD - fallbackTotalUSD - fallbackTotals.changeGivenUSD);
+          const fallbackPendingChange = rawFallbackChange > fallbackTol ? rawFallbackChange : 0;
           targetOrder = {
             id: ord.id,
             orderNumber: ord.order_number,
@@ -1357,7 +1364,7 @@ module.exports = function(io) {
       await client.query('BEGIN');
 
       const { rows: orderRows } = await client.query(
-        `SELECT id, order_number, type, table_number, customer_name, waiter_name, status, payment_status, total_usd, delivery_fee_usd, shift FROM orders WHERE id = $1 FOR UPDATE`,
+        `SELECT id, order_number, type, table_number, customer_name, waiter_name, status, payment_status, total_usd, delivery_fee_usd, shift, cop_rate_at_payment FROM orders WHERE id = $1 FOR UPDATE`,
         [id]
       );
 
@@ -1447,10 +1454,13 @@ module.exports = function(io) {
         [id]
       );
       const appendTotals = paymentHistoryTotals(payRows);
+      const appendCopRate = Number(order.cop_rate_at_payment) || 3950;
+      const appendHasCop = payRows.some((p) => Number(p.cash_tendered_cop) > 0 || Number(p.change_given_cop) > 0);
+      const appendTol = Math.max(0.05, appendHasCop && appendCopRate > 0 ? 1000 / appendCopRate : 0.05);
       const appendPendingChangeUSD = Math.max(0, appendTotals.tenderedUSD - newTotalUSD - appendTotals.changeGivenUSD);
       const nextPaymentStatus = order.payment_status === 'credito'
         ? 'credito'
-        : (appendTotals.paidUSD >= newTotalUSD - 0.05 && newTotalUSD > 0 && appendPendingChangeUSD <= 0.05)
+        : (appendTotals.paidUSD >= newTotalUSD - 0.05 && newTotalUSD > 0 && appendPendingChangeUSD <= appendTol)
           ? 'pagado'
           : (appendTotals.paidUSD > 0.05 ? 'parcial' : 'no_pagado');
 

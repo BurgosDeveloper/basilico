@@ -8,6 +8,7 @@ import { AdminPinModal } from '../components/AdminPinModal';
 import { OrderServiceTransferModal } from '../components/OrderServiceTransferModal';
 import { OrderAppendModal } from '../components/OrderAppendModal';
 import { PrinterSelectModal } from '../components/PrinterSelectModal';
+import { PrinterSettingsPanel } from '../components/PrinterSettingsPanel';
 import { TableCompactGrid } from '../modules/mesero/TableCompactGrid';
 import { OrderCreateView, OrderTarget } from '../modules/mesero/OrderCreateView';
 import { OrderTargetSelectorModal } from '../components/OrderTargetSelectorModal';
@@ -2148,9 +2149,7 @@ export const CajaPage: React.FC = () => {
                   <div className={`grid grid-cols-1 sm:grid-cols-2 ${
                     userSession?.role === 'admin' && userSession?.shift === 'noche'
                       ? 'lg:grid-cols-7'
-                      : userSession?.role === 'admin'
-                        ? 'lg:grid-cols-6'
-                        : 'lg:grid-cols-5'
+                      : 'lg:grid-cols-6'
                   } gap-3`}>
                     <button
                       onClick={() => {
@@ -2216,18 +2215,16 @@ export const CajaPage: React.FC = () => {
                     >
                       <IoTimeOutline /> COCINA
                     </button>
-                    {userSession?.role === 'admin' && (
-                      <button
-                        onClick={() => setPendingReportChoice({
-                          type: 'audit_deleted',
-                          title: 'Auditoría Forense de Data Eliminada y Movimientos',
-                          generator: () => reportService.generateAuditDeletedIntervalReport(reporteIntervaloData),
-                        })}
-                        className="px-4 py-3 rounded-xl bg-red-600 hover:bg-red-700 text-white font-black text-xs flex items-center justify-center gap-2 border border-red-700 shadow-xs transition-all"
-                      >
-                        <IoTrashOutline className="text-base" /> <span>DATA ELIMINADA</span>
-                      </button>
-                    )}
+                    <button
+                      onClick={() => setPendingReportChoice({
+                        type: 'audit_deleted',
+                        title: 'Auditoría Forense de Data Eliminada y Movimientos',
+                        generator: () => reportService.generateAuditDeletedIntervalReport(reporteIntervaloData),
+                      })}
+                      className="px-4 py-3 rounded-xl bg-red-600 hover:bg-red-700 text-white font-black text-xs flex items-center justify-center gap-2 border border-red-700 shadow-xs transition-all"
+                    >
+                      <IoTrashOutline className="text-base" /> <span>DATA ELIMINADA</span>
+                    </button>
                     {userSession?.role === 'admin' && userSession?.shift === 'noche' && (
                       <button
                         onClick={() => setPendingReportChoice({
@@ -2246,6 +2243,12 @@ export const CajaPage: React.FC = () => {
 
           </div>
 
+        </div>
+      )}
+
+      {activeSubTab === 'impresoras' && (
+        <div className="pt-2">
+          <PrinterSettingsPanel />
         </div>
       )}
 

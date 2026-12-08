@@ -1,6 +1,6 @@
 const { initDb, query } = require('../server/db');
 const { isKitchenItem } = require('../server/helpers/thermalPrinter');
-const { roundCOP, roundBs, roundUSD } = require('../server/helpers/currencyRounding');
+const { roundCOP, roundChangeCOP, roundBs, roundUSD } = require('../server/helpers/currencyRounding');
 
 async function runAudit() {
   console.log('============================================================');
@@ -8,13 +8,16 @@ async function runAudit() {
   console.log('============================================================');
 
   // 1. Validar Tarea 13: Redondeo Comercial Contable
-  console.log('\n[1] VALIDANDO TAREA 13: Redondeo comercial contable (COP al millar)');
+  console.log('\n[1] VALIDANDO TAREA 13: Redondeo COP al millar superior y vuelto COP al millar inferior');
   const testCases = [
-    { input: 13825, expected: 14000, desc: '13,825 COP -> 14,000 COP (> 500 aproxima al millar)' },
-    { input: 39500, expected: 39500, desc: '39,500 COP -> 39,500 COP (<= 500 se mantiene en 500)' },
-    { input: 39600, expected: 40000, desc: '39,600 COP -> 40,000 COP (> 500 aproxima al millar)' },
+    { input: 13200, expected: 14000, desc: '13,200 COP -> 14,000 COP (todo residuo > 0 sube a 1.000)' },
+    { input: 13500, expected: 14000, desc: '13,500 COP -> 14,000 COP (0.500 sube a 1.000)' },
+    { input: 13825, expected: 14000, desc: '13,825 COP -> 14,000 COP' },
+    { input: 39500, expected: 40000, desc: '39,500 COP -> 40,000 COP (sube al millar)' },
+    { input: 39600, expected: 40000, desc: '39,600 COP -> 40,000 COP' },
+    { input: 13000, expected: 13000, desc: '13,000 COP -> 13,000 COP (múltiplo exacto)' },
     { input: 40000, expected: 40000, desc: '40,000 COP -> 40,000 COP (múltiplo exacto)' },
-    { input: 3950,  expected: 4000,  desc: '3,950 COP -> 4,000 COP (> 500 aproxima al millar)' },
+    { input: 3950,  expected: 4000,  desc: '3,950 COP -> 4,000 COP' },
     { input: 0,     expected: 0,     desc: '0 COP -> 0 COP' },
   ];
   let allRoundPassed = true;
@@ -22,6 +25,17 @@ async function runAudit() {
     const res = roundCOP(tc.input);
     const pass = res === tc.expected;
     console.log(`  ${pass ? '✅' : '❌'} ${tc.desc}: Obtenido = ${res}`);
+    if (!pass) allRoundPassed = false;
+  }
+  const changeCases = [
+    { input: 13900, expected: 13000, desc: 'Vuelto 13,900 COP -> 13,000 COP (nunca sube al alza)' },
+    { input: 13200, expected: 13000, desc: 'Vuelto 13,200 COP -> 13,000 COP' },
+    { input: 999,   expected: 0,     desc: 'Vuelto 999 COP -> 0 COP' },
+  ];
+  for (const cc of changeCases) {
+    const res = roundChangeCOP(cc.input);
+    const pass = res === cc.expected;
+    console.log(`  ${pass ? '✅' : '❌'} ${cc.desc}: Obtenido = ${res}`);
     if (!pass) allRoundPassed = false;
   }
   const bsTest = roundBs(123.456) === 123.46 && roundBs(10.5) === 10.5;
@@ -58,7 +72,7 @@ async function runAudit() {
   console.log('\n============================================================');
   console.log(`🏆 RESULTADO GLOBAL DE AUDITORÍA: ${allRoundPassed && allKitchenPassed ? 'TODAS LAS PRUEBAS PASARON EXITOSAMENTE' : 'HAY ERRORES'}`);
   console.log('============================================================');
-  process.exit(0);
+  process.exit(allRoundPassed && allKitchenPassed ? 0 : 1);
 }
 
 runAudit().catch(err => {

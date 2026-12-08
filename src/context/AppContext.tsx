@@ -33,6 +33,7 @@ export interface HistoricOrdersParams {
   search?: string;
   shift?: 'manana' | 'noche' | 'ambos' | 'todos';
   paymentStatus?: 'todos' | 'pagado' | 'credito' | 'no_pagado' | 'cancelado';
+  paymentMethod?: string;
   orderType?: 'todos' | 'mesa' | 'delivery' | 'pickup';
   archived?: 'todos' | 'archived' | 'active';
   limit?: number;
@@ -137,6 +138,7 @@ interface AppContextType {
   obtenerReporteDiario: () => Promise<any>;
   fetchReporteIntervalo: (from: string, to: string) => Promise<any>;
   fetchHistoricOrders: (params: HistoricOrdersParams) => Promise<HistoricOrdersResponse>;
+  printHistoricOrdersSearch: (orders: Order[], filters?: Record<string, any>, targetPrinter?: 'cocina' | 'caja' | 'ambas') => Promise<void>;
   printReporteIntervalo: (reportType: 'contable' | 'pizzas' | 'ingresos' | 'egresos' | 'cocina' | 'audit_deleted' | 'robusto', data: any, targetPrinter?: 'cocina' | 'caja' | 'ambas') => Promise<void>;
   printOrderReceipt: (orderId: string, targetPrinter?: 'cocina' | 'caja' | 'ambas') => Promise<void>;
   reprintKitchenOrder: (orderId: string, targetPrinter?: 'cocina' | 'caja' | 'ambas') => Promise<void>;
@@ -870,6 +872,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (params.search) searchParams.set('search', params.search);
       if (params.shift) searchParams.set('shift', params.shift);
       if (params.paymentStatus) searchParams.set('paymentStatus', params.paymentStatus);
+      if (params.paymentMethod) searchParams.set('paymentMethod', params.paymentMethod);
       if (params.orderType) searchParams.set('orderType', params.orderType);
       if (params.archived) searchParams.set('archived', params.archived);
       if (params.limit) searchParams.set('limit', String(params.limit));
@@ -883,6 +886,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSyncError(e.message || 'Error al consultar historial de comandas.');
       throw e;
     }
+  };
+
+  const printHistoricOrdersSearch = async (
+    ordersList: Order[],
+    filters: Record<string, any> = {},
+    targetPrinter: 'cocina' | 'caja' | 'ambas' = 'cocina'
+  ) => {
+    const res = await apiFetch(`${backendUrl}/api/caja/comandas-historicas/imprimir`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ orders: ordersList, filters, targetPrinter, exchangeRates }),
+    });
+    await requireApiSuccess(res, 'No se pudo imprimir la lista de búsqueda en 80mm.');
   };
 
   const printReporteIntervalo = async (
@@ -1152,6 +1168,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         obtenerReporteDiario,
         fetchReporteIntervalo,
         fetchHistoricOrders,
+        printHistoricOrdersSearch,
         printReporteIntervalo,
         printOrderReceipt,
         reprintKitchenOrder,

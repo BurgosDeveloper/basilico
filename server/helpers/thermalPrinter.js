@@ -2644,6 +2644,216 @@ function buildCierreShiftTicket(data, paperWidth = null) {
   return buildBasilicoCierreTicket(data, paperWidth);
 }
 
+function buildHistoricalSearchTicket(orders = [], filters = {}, exchangeRates = {}) {
+  const COMPACT_WIDTH = 42;
+  const copRateDefault = Number(exchangeRates?.COP) || 3950;
+  const bsRateDefault = Number(exchangeRates?.Bs) || 36.5;
+
+  const sortedOrders = [...(Array.isArray(orders) ? orders : [])].sort((a, b) => {
+    const ta = a?.createdAt ? new Date(a.createdAt).getTime() : 0;
+    const tb = b?.createdAt ? new Date(b.createdAt).getTime() : 0;
+    return ta - tb;
+  });
+
+  const now = new Date();
+  const nowStr = `${now.toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: '2-digit' })} ${now.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit', hour12: false })}`;
+
+  const lines = [
+    '\x1B@',
+    PRINT_FORMAT_SETUP_58,
+    '\x1Ba\x01',
+    '\x1BE\x01',
+    centered('BASILICO - BUSQUEDA DE COMANDAS', COMPACT_WIDTH),
+    centered('LISTADO COMPACTO 80MM', COMPACT_WIDTH),
+    '\x1BE\x00',
+    '\x1Ba\x00',
+    divider('=', COMPACT_WIDTH),
+  ];
+
+  const filterSummary = printableText(filters?.summaryText || '');
+  if (filterSummary) {
+    lines.push(...wrapText(`Filtros: ${filterSummary}`, COMPACT_WIDTH, '  '));
+  } else {
+    const activeParts = [];
+    if (filters?.from) activeParts.push(`Desde:${filters.from}`);
+    if (filters?.to) activeParts.push(`Hasta:${filters.to}`);
+    if (filters?.shift && filters.shift !== 'todos') activeParts.push(`Turno:${filters.shift}`);
+    if (filters?.orderType && filters.orderType !== 'todos') activeParts.push(`Srv:${filters.orderType}`);
+    if (filters?.paymentMethod && filters.paymentMethod !== 'todos') activeParts.push(`Met:${filters.paymentMethod}`);
+    if (filters?.paymentStatus && filters.paymentStatus !== 'todos') activeParts.push(`Est:${filters.paymentStatus}`);
+    if (filters?.search) activeParts.push(`Busq:${filters.search}`);
+    lines.push(...wrapText(`Filtros: ${activeParts.length ? activeParts.join(' | ') : 'Todos'}`, COMPACT_WIDTH, '  '));
+  }
+
+  lines.push(
+    formatTwoColumns(`Comandas: ${sortedOrders.length}`, `Emit: ${nowStr}`, COMPACT_WIDTH),
+    divider('-', COMPACT_WIDTH),
+    formatTwoColumns('#  FECHA/HORA  METODO', 'MONTO  TOTAL$', COMPACT_WIDTH),
+    divider('-', COMPACT_WIDTH)
+  );
+
+  let totalBilledUSD = 0;
+  let totalCollectedUSD = 0;
+  const netByCurrency = { USD: 0, COP: 0, Bs: 0 };
+
+  for (const ord of sortedOrders) {
+    const cleanNum = String(ord?.orderNumber || '').replace(/^#+/, '') || '?';
+    const ordDate = ord?.createdAt ? new Date(ord.createdAt) : null;
+    const dateStr = ordDate && !Number.isNaN(ordDate.getTime())
+      ? `${ordDate.toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit' })} ${ordDate.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit', hour12: false })}`
+      : 'N/A';
+
+    const orderTotalUSD = Number(ord?.totalUSD ?? ord?.total_usd) || 0;
+    totalBilledUSD += orderTotalUSD;
+
+    const history = Array.isArray(ord?.paymentHistory) ? ord.paymentHistory : [];
+    const realPayments = history.filter((pm) => (
+      (Number(pm?.amountPaidUSD ?? pm?.amount_paid_usd) || 0) > 0 ||
+      (Number(pm?.cashTenderedUSD ?? pm?.cash_tendered_usd) || 0) > 0 ||
+      (Number(pm?.cashTenderedCOP ?? pm?.cash_tendered_cop) || 0) > 0 ||
+      (Number(pm?.cashTenderedBs ?? pm?.cash_tendered_bs) || 0) > 0
+    ));
+
+    let methodLabel = ord?.paymentMethod || ord?.payment_method || 'N/A';
+    let amountLabel = `$${(Number(ord?.paidAmountUSD ?? ord?.paid_amount_usd) || 0).toFixed(2)}`;
+    let paidUSDForOrder = Number(ord?.paidAmountUSD ?? ord?.paid_amount_usd) || 0;
+
+    if (ord?.paymentStatus === 'credito' || ord?.payment_status === 'credito') {
+      methodLabel = 'Credito';
+      amountLabel = `Cred $${orderTotalUSD.toFixed(2)}`;
+      paidUSDForOrder = 0;
+    } else if (ord?.status === 'cancelado') {
+      methodLabel = 'Cancelado';
+      amountLabel = '$0.00';
+      paidUSDForOrder = 0;
+    } else if (realPayments.length > 0) {
+      const uniqueMethods = [];
+      let usdPaidSum = 0;
+      let copSum = 0;
+      let bsSum = 0;
+      let usdTenderSum = 0;
+
+      for (const pm of realPayments) {
+        const m = printableText(pm?.paymentMethod || pm?.payment_method || pm?.method || '');
+        if (m && !uniqueMethods.includes(m)) uniqueMethods.push(m);
+        const pmCop = Number(pm?.cashTenderedCOP ?? pm?.cash_tendered_cop) || 0;
+        const pmBs = Number(pm?.cashTenderedBs ?? pm?.cash_tendered_bs) || 0;
+        const pmUsd = Number(pm?.cashTenderedUSD ?? pm?.cash_tendered_usd) || 0;
+        const pmPaid = Number(pm?.amountPaidUSD ?? pm?.amount_paid_usd) || 0;
+        usdPaidSum += pmPaid;
+
+        const curr = pm?.currency || (pmCop > 0 ? 'COP' : pmBs > 0 ? 'Bs' : 'USD');
+        if (curr === 'COP') {
+          const val = pmCop > 0 ? pmCop : roundCOP(pmPaid * (Number(pm?.copRate || pm?.cop_rate) || copRateDefault));
+          copSum += val;
+          netByCurrency.COP += val;
+        } else if (curr === 'Bs') {
+          const val = pmBs > 0 ? pmBs : pmPaid * (Number(pm?.bsRate || pm?.bs_rate) || bsRateDefault);
+          bsSum += val;
+          netByCurrency.Bs += val;
+        } else {
+          const val = pmUsd > 0 ? pmUsd : pmPaid;
+          usdTenderSum += val;
+          netByCurrency.USD += val;
+        }
+      }
+
+      for (const pm of history) {
+        netByCurrency.USD -= Number(pm?.changeGivenUSD ?? pm?.change_given_usd) || 0;
+        netByCurrency.COP -= Number(pm?.changeGivenCOP ?? pm?.change_given_cop) || 0;
+        netByCurrency.Bs -= Number(pm?.changeGivenBs ?? pm?.change_given_bs) || 0;
+      }
+
+      paidUSDForOrder = Math.min(orderTotalUSD, usdPaidSum > 0 ? usdPaidSum : paidUSDForOrder);
+      methodLabel = uniqueMethods.join('+') || methodLabel;
+
+      const parts = [];
+      if (usdTenderSum > 0) parts.push(`$${usdTenderSum.toFixed(2)}`);
+      if (copSum > 0) parts.push(`${Math.round(copSum)}COP`);
+      if (bsSum > 0) parts.push(`${bsSum.toFixed(1)}Bs`);
+      amountLabel = parts.join('+') || `$${paidUSDForOrder.toFixed(2)}`;
+    } else if ((ord?.paymentStatus || ord?.payment_status) === 'pagado') {
+      const mLower = printableText(methodLabel).toLowerCase();
+      if (mLower.includes('cop') || mLower.includes('bancolombia') || mLower.includes('nequi')) {
+        const copVal = roundCOP(paidUSDForOrder * (Number(ord?.copRateAtPayment ?? ord?.cop_rate_at_payment) || copRateDefault));
+        amountLabel = `${copVal}COP`;
+        netByCurrency.COP += copVal;
+      } else if (mLower.includes('movil') || mLower.includes('debito') || mLower.includes('credito')) {
+        const bsVal = paidUSDForOrder * (Number(ord?.bsRateAtPayment ?? ord?.bs_rate_at_payment) || bsRateDefault);
+        amountLabel = `${bsVal.toFixed(1)}Bs`;
+        netByCurrency.Bs += bsVal;
+      } else {
+        amountLabel = `$${paidUSDForOrder.toFixed(2)}`;
+        netByCurrency.USD += paidUSDForOrder;
+      }
+    }
+
+    totalCollectedUSD += paidUSDForOrder;
+
+    // 1 compact row per order (zero product items), strictly <= 42 chars
+    const leftPart = `#${cleanNum} ${dateStr} ${printableText(methodLabel)}`;
+    const rightPart = `${printableText(amountLabel)} $${orderTotalUSD.toFixed(2)}`;
+    if ((leftPart.length + 1 + rightPart.length) <= COMPACT_WIDTH) {
+      lines.push(formatTwoColumns(leftPart, rightPart, COMPACT_WIDTH));
+    } else {
+      const compactLeft = `#${cleanNum} ${dateStr}`.slice(0, 18);
+      const maxMethodLen = Math.max(4, COMPACT_WIDTH - compactLeft.length - rightPart.length - 2);
+      const shortMethod = printableText(methodLabel).slice(0, maxMethodLen);
+      lines.push(formatTwoColumns(`${compactLeft} ${shortMethod}`, rightPart, COMPACT_WIDTH));
+    }
+  }
+
+  lines.push(
+    divider('=', COMPACT_WIDTH),
+    formatTwoColumns('TOTAL COMANDAS:', String(sortedOrders.length), COMPACT_WIDTH),
+    formatTwoColumns('FACTURADO TOTAL USD:', `$${totalBilledUSD.toFixed(2)}`, COMPACT_WIDTH),
+    formatTwoColumns('COBRADO TOTAL USD:', `$${totalCollectedUSD.toFixed(2)}`, COMPACT_WIDTH),
+    divider('-', COMPACT_WIDTH),
+    centered('NETO COBRADO POR MONEDA (SIN VUELTO)', COMPACT_WIDTH),
+    formatTwoColumns('NETO USD:', `$${netByCurrency.USD.toFixed(2)}`, COMPACT_WIDTH),
+    formatTwoColumns('NETO COP:', `${Math.round(netByCurrency.COP)} COP`, COMPACT_WIDTH),
+    formatTwoColumns('NETO Bs:', `${netByCurrency.Bs.toFixed(2)} Bs`, COMPACT_WIDTH),
+    divider('=', COMPACT_WIDTH),
+    '\x1Ba\x01',
+    centered('BASILICO - REPORTE COMPACTO 80MM', COMPACT_WIDTH),
+    '\x1Ba\x00',
+    PRINT_FORMAT_RESET,
+    '\n\n\n\x1DV\x00'
+  );
+
+  return Buffer.from(lines.join('\n'), 'ascii');
+}
+
+async function printHistoricalSearchTicket(orders = [], filters = {}, targetPrinter = 'cocina', exchangeRates = {}) {
+  const configs = loadDualPrinterConfig();
+  const keys = targetPrinter === 'ambas'
+    ? ['cocina', 'caja']
+    : targetPrinter === 'caja'
+    ? ['caja']
+    : targetPrinter === 'cocina'
+    ? ['cocina']
+    : [];
+
+  if (keys.length === 0) {
+    const err = new Error('Debe seleccionar una impresora térmica 80mm válida.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  for (const key of keys) {
+    const cfg = configs[key] || {};
+    const width = cfg.paperWidth || '80mm';
+    if (width !== '80mm') {
+      const err = new Error(`La impresora ${key.toUpperCase()} está configurada en ${width}. La impresión compacta requiere 80mm.`);
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+
+  const payload = buildHistoricalSearchTicket(orders, filters, exchangeRates);
+  return sendRawTicketToTarget(payload, targetPrinter, 'cocina');
+}
+
 async function printReportTicket(reportType, data, targetPrinter = 'caja') {
   const config = loadPrinterConfig(targetPrinter);
   const paperWidth = config.paperWidth === '58mm' ? '58mm' : '80mm';
@@ -2676,6 +2886,7 @@ module.exports = {
   buildReportTicket,
   buildBasilicoCierreTicket,
   buildCierreShiftTicket,
+  buildHistoricalSearchTicket,
   loadDualPrinterConfig,
   saveDualPrinterConfig,
   loadPrinterConfig,
@@ -2685,6 +2896,7 @@ module.exports = {
   printReceiptTicket,
   printReportTicket,
   printCierreShiftTicket,
+  printHistoricalSearchTicket,
   printTestTicket,
   buildTestTicket,
   areProteinsDefault,

@@ -12,7 +12,7 @@ const {
 const { postCompletedOrderCashMovements } = require('../helpers/cashLedger');
 const { assertShiftAccess } = require('../helpers/shiftScope');
 const { getRatesForShift } = require('../helpers/exchangeRates');
-const { roundCOP } = require('../helpers/currencyRounding');
+const { roundCOP, roundChangeCOP } = require('../helpers/currencyRounding');
 const { requireRole } = require('../helpers/sessionAuth');
 const { syncOrdersAndTables, emitToShift } = require('../helpers/shiftSync');
 
@@ -183,8 +183,17 @@ module.exports = function(io) {
             error: `El vuelto en Bolívares (${localAmount.toLocaleString()} Bs ≈ $${amountUSD.toFixed(2)} USD) excede el límite permitido. Si el vuelto es en Pesos Colombianos, selecciona la moneda PESOS (COP).`,
           });
         }
-        const copToleranceUSD = currency === 'COP' && copRate > 0 ? (1000 / copRate) : 0.02;
-        if (amountUSD > pendingChangeUSD + copToleranceUSD) {
+        if (currency === 'COP') {
+          const maxChangeCOP = roundChangeCOP(pendingChangeUSD * copRate);
+          if (localAmount > maxChangeCOP) {
+            await client.query('ROLLBACK');
+            client.release();
+            client = null;
+            return res.status(400).json({
+              error: `El vuelto (${localAmount.toLocaleString()} COP) excede el vuelto máximo permitido en pesos (${maxChangeCOP.toLocaleString()} COP). Los vueltos en COP nunca se redondean al alza.`,
+            });
+          }
+        } else if (amountUSD > pendingChangeUSD + 0.02) {
           await client.query('ROLLBACK');
           client.release();
           client = null;
@@ -458,7 +467,7 @@ module.exports = function(io) {
       try {
         await client.query('BEGIN');
         const { rows: orderRows } = await client.query(
-          `SELECT id, order_number, total_usd, shift FROM orders WHERE id = $1 FOR UPDATE`,
+          `SELECT id, order_number, total_usd, shift, cop_rate_at_payment FROM orders WHERE id = $1 FOR UPDATE`,
           [id]
         );
         order = orderRows[0];
@@ -507,9 +516,14 @@ module.exports = function(io) {
         const newPaid = remainingTotals.paidUSD;
 
         const total = parseFloat(order.total_usd || 0);
+        const copRateOrd = Number(order.cop_rate_at_payment) || 3950;
+        const hasCop = remainingPayments.some((p) => Number(p.cash_tendered_cop) > 0 || Number(p.change_given_cop) > 0);
+        const maxChangeToleranceUSD = Math.max(0.05, hasCop && copRateOrd > 0 ? 1000 / copRateOrd : 0.05);
         const pendingDebtUSD = Math.max(0, total - newPaid);
         const pendingChangeUSD = Math.max(0, remainingTotals.tenderedUSD - total - remainingTotals.changeGivenUSD);
-        const newStatus = newPaid > 0 && pendingDebtUSD <= 0.05 && pendingChangeUSD <= 0.05 ? 'pagado' : 'no_pagado';
+        const newStatus = (newPaid > 0 && pendingDebtUSD <= 0.05 && pendingChangeUSD <= maxChangeToleranceUSD)
+          ? 'pagado'
+          : (newPaid > 0.05 ? 'parcial' : 'no_pagado');
 
         await client.query(`UPDATE orders SET paid_amount_usd = $1, payment_status = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3`, [newPaid, newStatus, id]);
 

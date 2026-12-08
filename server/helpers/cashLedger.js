@@ -63,7 +63,7 @@ async function insertCashMovement(client, { id, orderId, shift, type, amountUSD,
 
 async function postCompletedOrderCashMovements(client, orderId) {
   const { rows: orderRows } = await client.query(
-    `SELECT id, order_number, status, payment_status, total_usd, shift
+    `SELECT id, order_number, status, payment_status, total_usd, shift, cop_rate_at_payment
      FROM orders WHERE id = $1 FOR UPDATE`,
     [orderId]
   );
@@ -76,12 +76,15 @@ async function postCompletedOrderCashMovements(client, orderId) {
   );
   const totals = paymentHistoryTotals(payments);
   const totalUSD = Number(order.total_usd) || 0;
+  const copRateOrd = Number(order.cop_rate_at_payment) || 3950;
+  const hasCop = payments.some((p) => Number(p.cash_tendered_cop) > 0 || Number(p.change_given_cop) > 0);
+  const maxChangeToleranceUSD = Math.max(0.05, hasCop && copRateOrd > 0 ? 1000 / copRateOrd : 0.05);
   const pendingDebtUSD = Math.max(0, totalUSD - totals.paidUSD);
   const pendingChangeUSD = Math.max(0, totals.tenderedUSD - totalUSD - totals.changeGivenUSD);
   const eligible = order.status === 'entregada'
     && order.payment_status === 'pagado'
-    && pendingDebtUSD <= 0.01
-    && pendingChangeUSD <= 0.01;
+    && pendingDebtUSD <= 0.05
+    && pendingChangeUSD <= maxChangeToleranceUSD;
 
   if (!eligible) {
     const deletion = await client.query(

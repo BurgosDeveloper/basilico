@@ -2,6 +2,8 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import { Order } from '../data/mockData';
 import { OrderDetailModal } from './OrderDetailModal';
+import { PrinterSelectModal } from './PrinterSelectModal';
+import { reportService } from '../services/reportService';
 import { roundCOP } from '../utils/currencyRounding';
 import {
   IoClose,
@@ -14,7 +16,42 @@ import {
   IoRefreshOutline,
   IoWarningOutline,
   IoEyeOutline,
+  IoPrintOutline,
 } from 'react-icons/io5';
+
+const SEARCH_PAYMENT_METHODS = [
+  'Efectivo USD',
+  'Binance',
+  'Zelle',
+  'Efectivo COP',
+  'Bancolombia',
+  'Nequi',
+  'Pago Móvil',
+  'Tarjeta de Débito',
+  'Tarjeta de Crédito',
+  'Mixto',
+  'Crédito',
+];
+
+function getOrderRealPaymentMethods(ord: Order): string[] {
+  if (ord.paymentStatus === 'credito') return ['Crédito'];
+  const history = ord.paymentHistory || [];
+  const realRows = history.filter(
+    (pm) =>
+      (Number(pm.amountPaidUSD) || 0) > 0 ||
+      (Number(pm.cashTenderedUSD) || 0) > 0 ||
+      (Number(pm.cashTenderedCOP) || 0) > 0 ||
+      (Number(pm.cashTenderedBs) || 0) > 0
+  );
+  const methods: string[] = [];
+  for (const pm of realRows) {
+    const m = (pm.paymentMethod || pm.method || '').trim();
+    if (m && !methods.includes(m)) methods.push(m);
+  }
+  if (methods.length > 0) return methods;
+  if (ord.paymentMethod && ord.paymentMethod.trim()) return [ord.paymentMethod.trim()];
+  return [];
+}
 
 interface HistoricOrdersSearchModalProps {
   isOpen: boolean;
@@ -25,7 +62,7 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
   isOpen,
   onClose,
 }) => {
-  const { fetchHistoricOrders, exchangeRates, userSession } = useApp();
+  const { fetchHistoricOrders, printHistoricOrdersSearch, exchangeRates, userSession } = useApp();
 
   // Filters state
   const [fromDate, setFromDate] = useState<string>('');
@@ -34,8 +71,15 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
   const [shiftFilter, setShiftFilter] = useState<'todos' | 'manana' | 'noche'>('todos');
   const [paymentStatusFilter, setPaymentStatusFilter] = useState<'todos' | 'pagado' | 'credito' | 'no_pagado' | 'cancelado'>('todos');
   const [orderTypeFilter, setOrderTypeFilter] = useState<'todos' | 'mesa' | 'delivery' | 'pickup'>('todos');
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState<string>('todos');
   const [archivedFilter, setArchivedFilter] = useState<'todos' | 'archived' | 'active'>('todos');
   const [activePreset, setActivePreset] = useState<'todo' | 'hoy' | 'ayer' | 'semana' | 'mes' | 'custom'>('todo');
+  const [canPrintSearch, setCanPrintSearch] = useState<boolean>(false);
+  const [showPrintConfirmModal, setShowPrintConfirmModal] = useState<boolean>(false);
+  const [showPrinterSelect80mm, setShowPrinterSelect80mm] = useState<boolean>(false);
+  const [ordersToPrint, setOrdersToPrint] = useState<Order[]>([]);
+  const [printFiltersSummary, setPrintFiltersSummary] = useState<string>('');
+  const [isPreparingPrint, setIsPreparingPrint] = useState<boolean>(false);
 
   // Pagination state
   const [page, setPage] = useState<number>(1);
@@ -70,7 +114,9 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
       shift?: 'todos' | 'manana' | 'noche';
       paymentStatus?: 'todos' | 'pagado' | 'credito' | 'no_pagado' | 'cancelado';
       orderType?: 'todos' | 'mesa' | 'delivery' | 'pickup';
+      paymentMethod?: string;
       archived?: 'todos' | 'archived' | 'active';
+      enablePrint?: boolean;
     }
   ) => {
     setIsLoading(true);
@@ -82,6 +128,7 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
     const effShift = overrides && overrides.shift !== undefined ? overrides.shift : shiftFilter;
     const effPayStatus = overrides && overrides.paymentStatus !== undefined ? overrides.paymentStatus : paymentStatusFilter;
     const effOrderType = overrides && overrides.orderType !== undefined ? overrides.orderType : orderTypeFilter;
+    const effPaymentMethod = overrides && overrides.paymentMethod !== undefined ? overrides.paymentMethod : paymentMethodFilter;
     const effArchived = overrides && overrides.archived !== undefined ? overrides.archived : archivedFilter;
 
     try {
@@ -91,13 +138,15 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
         search: effSearch.trim() || undefined,
         shift: effShift,
         paymentStatus: effPayStatus === 'todos' ? undefined : effPayStatus,
+        paymentMethod: effPaymentMethod === 'todos' ? undefined : effPaymentMethod,
         orderType: effOrderType === 'todos' ? undefined : effOrderType,
         archived: effArchived === 'todos' ? undefined : effArchived,
         limit: pageSize,
         page: targetPage,
       });
 
-      setOrders(resp.orders || []);
+      const fetchedOrders = resp.orders || [];
+      setOrders(fetchedOrders);
       setSummary({
         totalCount: resp.summary?.totalCount || 0,
         totalUSD: resp.summary?.totalUSD || 0,
@@ -105,14 +154,20 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
         totalPages: resp.summary?.totalPages || 1,
       });
       setPage(targetPage);
+      if (overrides?.enablePrint) {
+        setCanPrintSearch(fetchedOrders.length > 0);
+      } else {
+        setCanPrintSearch(false);
+      }
     } catch (err: any) {
       setErrorMessage(err.message || 'Error al consultar historial de comandas.');
       setOrders([]);
       setSummary({ totalCount: 0, totalUSD: 0, totalPaidUSD: 0, totalPages: 1 });
+      setCanPrintSearch(false);
     } finally {
       setIsLoading(false);
     }
-  }, [fetchHistoricOrders, fromDate, toDate, searchQuery, shiftFilter, paymentStatusFilter, orderTypeFilter, archivedFilter]);
+  }, [fetchHistoricOrders, fromDate, toDate, searchQuery, shiftFilter, paymentStatusFilter, orderTypeFilter, paymentMethodFilter, archivedFilter]);
 
   // Quick preset helper with direct execution
   const applyPresetAndSearch = useCallback((preset: 'hoy' | 'ayer' | 'semana' | 'mes' | 'todo') => {
@@ -146,8 +201,91 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
 
     setFromDate(targetFrom);
     setToDate(targetTo);
+    setCanPrintSearch(false);
     doSearch(1, { from: targetFrom, to: targetTo });
   }, [doSearch]);
+
+  const handleClearFilters = useCallback(() => {
+    setFromDate('');
+    setToDate('');
+    setSearchQuery('');
+    setShiftFilter('todos');
+    setPaymentStatusFilter('todos');
+    setOrderTypeFilter('todos');
+    setPaymentMethodFilter('todos');
+    setArchivedFilter('todos');
+    setActivePreset('todo');
+    setCanPrintSearch(false);
+    void doSearch(1, {
+      from: '',
+      to: '',
+      search: '',
+      shift: 'todos',
+      paymentStatus: 'todos',
+      orderType: 'todos',
+      paymentMethod: 'todos',
+      archived: 'todos',
+    });
+  }, [doSearch]);
+
+  const buildFiltersSummaryText = useCallback(() => {
+    const parts: string[] = [];
+    if (fromDate || toDate) parts.push(`Rango: ${fromDate || 'Inicio'} -> ${toDate || 'Actual'}`);
+    if (shiftFilter !== 'todos') parts.push(`Turno: ${shiftFilter === 'manana' ? 'Mañana' : 'Noche'}`);
+    if (paymentStatusFilter !== 'todos') parts.push(`Estado: ${paymentStatusFilter}`);
+    if (orderTypeFilter !== 'todos') parts.push(`Servicio: ${orderTypeFilter}`);
+    if (paymentMethodFilter !== 'todos') parts.push(`Método: ${paymentMethodFilter}`);
+    if (archivedFilter !== 'todos') parts.push(`Archivo: ${archivedFilter}`);
+    if (searchQuery.trim()) parts.push(`Texto: "${searchQuery.trim()}"`);
+    return parts.length > 0 ? parts.join(' | ') : 'Todo el historial';
+  }, [fromDate, toDate, shiftFilter, paymentStatusFilter, orderTypeFilter, paymentMethodFilter, archivedFilter, searchQuery]);
+
+  const handleOpenPrintSearch = useCallback(async () => {
+    if (!canPrintSearch || orders.length === 0 || isLoading || isPreparingPrint) return;
+    setIsPreparingPrint(true);
+    setErrorMessage('');
+    try {
+      let fullList = orders;
+      if (summary.totalCount > orders.length) {
+        const resp = await fetchHistoricOrders({
+          from: fromDate || undefined,
+          to: toDate || undefined,
+          search: searchQuery.trim() || undefined,
+          shift: shiftFilter,
+          paymentStatus: paymentStatusFilter === 'todos' ? undefined : paymentStatusFilter,
+          paymentMethod: paymentMethodFilter === 'todos' ? undefined : paymentMethodFilter,
+          orderType: orderTypeFilter === 'todos' ? undefined : orderTypeFilter,
+          archived: archivedFilter === 'todos' ? undefined : archivedFilter,
+          limit: Math.min(summary.totalCount, 1000),
+          page: 1,
+        });
+        fullList = resp.orders || orders;
+      }
+      setOrdersToPrint(fullList);
+      setPrintFiltersSummary(buildFiltersSummaryText());
+      setShowPrintConfirmModal(true);
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'No se pudo preparar la lista completa para impresión.');
+    } finally {
+      setIsPreparingPrint(false);
+    }
+  }, [
+    canPrintSearch,
+    orders,
+    isLoading,
+    isPreparingPrint,
+    summary.totalCount,
+    fetchHistoricOrders,
+    fromDate,
+    toDate,
+    searchQuery,
+    shiftFilter,
+    paymentStatusFilter,
+    paymentMethodFilter,
+    orderTypeFilter,
+    archivedFilter,
+    buildFiltersSummaryText,
+  ]);
 
   // Initial load when modal opens: Show all historical orders by default
   const hasInitializedRef = useRef(false);
@@ -158,10 +296,14 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
         setFromDate('');
         setToDate('');
         setActivePreset('todo');
+        setCanPrintSearch(false);
         doSearch(1, { from: '', to: '' });
       }
     } else {
       hasInitializedRef.current = false;
+      setCanPrintSearch(false);
+      setShowPrintConfirmModal(false);
+      setShowPrinterSelect80mm(false);
     }
   }, [isOpen, doSearch]);
 
@@ -264,7 +406,7 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
           </div>
 
           {/* Formulario de Filtros */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 items-end">
             <div>
               <label className="block text-[10px] font-black text-gray-600 uppercase mb-1">
                 Desde (Fecha/Hora)
@@ -272,7 +414,7 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
               <input
                 type="datetime-local"
                 value={fromDate}
-                onChange={(e) => { setFromDate(e.target.value); setActivePreset('custom'); }}
+                onChange={(e) => { setFromDate(e.target.value); setActivePreset('custom'); setCanPrintSearch(false); }}
                 className="w-full px-3 py-2 rounded-xl bg-white border border-gray-300 text-gray-900 text-xs font-semibold outline-none focus:border-emerald-500 shadow-xs transition-all"
               />
             </div>
@@ -284,7 +426,7 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
               <input
                 type="datetime-local"
                 value={toDate}
-                onChange={(e) => { setToDate(e.target.value); setActivePreset('custom'); }}
+                onChange={(e) => { setToDate(e.target.value); setActivePreset('custom'); setCanPrintSearch(false); }}
                 className="w-full px-3 py-2 rounded-xl bg-white border border-gray-300 text-gray-900 text-xs font-semibold outline-none focus:border-emerald-500 shadow-xs transition-all"
               />
             </div>
@@ -298,15 +440,15 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
                   type="text"
                   placeholder="Ej: 1, 6, daniel, Perez, Mesa 3..."
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') doSearch(1); }}
+                  onChange={(e) => { setSearchQuery(e.target.value); setCanPrintSearch(false); }}
+                  onKeyDown={(e) => { if (e.key === 'Enter') doSearch(1, { enablePrint: true }); }}
                   className="w-full pl-8 pr-8 py-2 rounded-xl bg-white border border-gray-300 text-gray-900 text-xs font-semibold outline-none focus:border-emerald-500 shadow-xs transition-all"
                 />
                 <IoSearchOutline className="absolute left-2.5 top-2.5 text-gray-400 text-sm" />
                 {searchQuery && (
                   <button
                     type="button"
-                    onClick={() => { setSearchQuery(''); doSearch(1, { search: '' }); }}
+                    onClick={() => { setSearchQuery(''); setCanPrintSearch(false); doSearch(1, { search: '' }); }}
                     className="absolute right-2.5 top-2.5 text-gray-400 hover:text-black cursor-pointer"
                   >
                     <IoClose size={14} />
@@ -324,6 +466,7 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
                 onChange={(e) => {
                   const val = e.target.value as any;
                   setShiftFilter(val);
+                  setCanPrintSearch(false);
                   doSearch(1, { shift: val });
                 }}
                 className="w-full px-2.5 py-2 rounded-xl bg-white border border-gray-300 text-gray-900 text-xs font-semibold outline-none focus:border-emerald-500 shadow-xs"
@@ -337,9 +480,9 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
             <div>
               <button
                 type="button"
-                onClick={() => doSearch(1)}
+                onClick={() => doSearch(1, { enablePrint: true })}
                 disabled={isLoading}
-                className="w-full py-2 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer disabled:opacity-50"
+                className="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer disabled:opacity-50"
               >
                 {isLoading ? (
                   <span className="animate-pulse">⏳ BUSCANDO...</span>
@@ -351,9 +494,22 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
                 )}
               </button>
             </div>
+
+            <div>
+              <button
+                type="button"
+                onClick={handleOpenPrintSearch}
+                disabled={!canPrintSearch || orders.length === 0 || isLoading || isPreparingPrint}
+                title={!canPrintSearch ? 'Pulsa BUSCAR primero para habilitar la impresión de esta búsqueda' : 'Imprimir lista compacta (80mm / PDF)'}
+                className="w-full py-2 px-3 rounded-xl bg-yellow-400 hover:bg-yellow-500 disabled:bg-gray-200 disabled:text-gray-400 disabled:border-gray-300 text-black font-black text-xs border border-yellow-500 flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer disabled:cursor-not-allowed"
+              >
+                <IoPrintOutline className="text-base" />
+                <span>{isPreparingPrint ? 'PREPARANDO...' : 'IMPRIMIR BÚSQUEDA'}</span>
+              </button>
+            </div>
           </div>
 
-          {/* Filtros secundarios: Estado de pago, Tipo y Archivo */}
+          {/* Filtros secundarios: Pago, Servicio, Método de Pago y Archivo */}
           <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-gray-200 text-xs">
             <span className="text-[11px] font-black uppercase text-gray-500 tracking-wider mr-1">
               Filtros:
@@ -365,6 +521,7 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
                 onChange={(e) => {
                   const val = e.target.value as any;
                   setPaymentStatusFilter(val);
+                  setCanPrintSearch(false);
                   doSearch(1, { paymentStatus: val });
                 }}
                 className="px-2 py-1 rounded-lg bg-white border border-gray-300 text-gray-800 text-xs font-bold"
@@ -384,6 +541,7 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
                 onChange={(e) => {
                   const val = e.target.value as any;
                   setOrderTypeFilter(val);
+                  setCanPrintSearch(false);
                   doSearch(1, { orderType: val });
                 }}
                 className="px-2 py-1 rounded-lg bg-white border border-gray-300 text-gray-800 text-xs font-bold"
@@ -396,12 +554,34 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
             </div>
 
             <div className="flex items-center gap-1 ml-2">
+              <span className="text-gray-500 text-[11px]">Método de Pago:</span>
+              <select
+                value={paymentMethodFilter}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPaymentMethodFilter(val);
+                  setCanPrintSearch(false);
+                  doSearch(1, { paymentMethod: val });
+                }}
+                className="px-2 py-1 rounded-lg bg-white border border-gray-300 text-gray-800 text-xs font-bold"
+              >
+                <option value="todos">Todos los métodos</option>
+                {SEARCH_PAYMENT_METHODS.map((pm) => (
+                  <option key={pm} value={pm}>
+                    {pm === 'Mixto' ? '🔀 Mixto (Varios Métodos)' : pm === 'Crédito' ? '⚠️ Crédito' : `💳 ${pm}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1 ml-2">
               <span className="text-gray-500 text-[11px]">Archivo:</span>
               <select
                 value={archivedFilter}
                 onChange={(e) => {
                   const val = e.target.value as any;
                   setArchivedFilter(val);
+                  setCanPrintSearch(false);
                   doSearch(1, { archived: val });
                 }}
                 className="px-2 py-1 rounded-lg bg-white border border-gray-300 text-gray-800 text-xs font-bold"
@@ -411,6 +591,14 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
                 <option value="active">🟢 Solo Turno Actual</option>
               </select>
             </div>
+
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              className="ml-auto px-2.5 py-1 rounded-lg bg-white hover:bg-gray-100 text-gray-700 font-black text-[11px] border border-gray-300 cursor-pointer"
+            >
+              LIMPIAR FILTROS
+            </button>
           </div>
         </div>
 
@@ -597,6 +785,17 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
                             👤 Mesero: {ord.waiterName}
                           </div>
                         )}
+
+                        {(() => {
+                          const realMethods = getOrderRealPaymentMethods(ord);
+                          if (realMethods.length === 0) return null;
+                          return (
+                            <div className="inline-flex items-center gap-1 text-[11px] font-black text-emerald-900 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                              <span>{ord.paymentStatus === 'credito' ? '⚠️' : '💳'}</span>
+                              <span>{realMethods.join(' + ')}</span>
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       {/* Resumen de Productos */}
@@ -698,6 +897,85 @@ export const HistoricOrdersSearchModal: React.FC<HistoricOrdersSearchModalProps>
           userRole={userSession?.role}
         />
       )}
+
+      {/* Modal Confirmación de Impresión Compacta de Búsqueda */}
+      {showPrintConfirmModal && (
+        <div className="fixed inset-0 z-[105] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+          <div className="w-full max-w-md bg-white border-2 border-yellow-400 rounded-3xl p-6 shadow-2xl space-y-4 text-gray-900">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-yellow-100 border border-yellow-400 flex items-center justify-center text-xl">
+                <IoPrintOutline />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-gray-900">IMPRIMIR BÚSQUEDA COMPACTA</h3>
+                <p className="text-xs text-gray-600 font-bold">
+                  {ordersToPrint.length} comanda(s) — Formato optimizado (sin ítems)
+                </p>
+              </div>
+            </div>
+            <p className="text-xs text-gray-700 font-medium">
+              ¿Deseas enviar la lista compacta a una impresora térmica de <strong>80mm</strong> además de abrir la versión PDF?
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPrintConfirmModal(false);
+                  reportService.generateHistoricalOrdersSearchReport(ordersToPrint, printFiltersSummary, exchangeRates);
+                }}
+                className="px-4 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 font-black text-xs border border-gray-300 cursor-pointer"
+              >
+                ❌ NO, SOLO ABRIR PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPrintConfirmModal(false);
+                  setShowPrinterSelect80mm(true);
+                }}
+                className="px-4 py-2.5 rounded-xl bg-yellow-400 hover:bg-yellow-500 text-black font-black text-xs border border-yellow-500 shadow-xs cursor-pointer"
+              >
+                🖨️ SÍ, IMPRIMIR 80MM
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowPrintConfirmModal(false)}
+              className="w-full py-2 text-xs font-bold text-gray-500 hover:text-black cursor-pointer"
+            >
+              Cancelar
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Selector Estricto 80mm para Búsqueda Compacta */}
+      <PrinterSelectModal
+        isOpen={showPrinterSelect80mm}
+        only80mm={true}
+        defaultTarget="cocina"
+        title="🖨️ IMPRIMIR BÚSQUEDA EN 80MM"
+        jobDescription="Solo se habilitan impresoras activas configuradas en papel 80mm"
+        onClose={() => setShowPrinterSelect80mm(false)}
+        onSelectPrinter={async (target) => {
+          reportService.generateHistoricalOrdersSearchReport(ordersToPrint, printFiltersSummary, exchangeRates);
+          await printHistoricOrdersSearch(
+            ordersToPrint,
+            {
+              from: fromDate || undefined,
+              to: toDate || undefined,
+              shift: shiftFilter,
+              paymentStatus: paymentStatusFilter,
+              orderType: orderTypeFilter,
+              paymentMethod: paymentMethodFilter,
+              archived: archivedFilter,
+              search: searchQuery.trim() || undefined,
+              summaryText: printFiltersSummary,
+            },
+            target
+          );
+        }}
+      />
     </div>
   );
 };

@@ -3,7 +3,7 @@ const router = express.Router();
 const { query } = require('../db');
 const { fetchAllOrders, fetchAllTables, safeJsonParse, safeJsonParseObj } = require('../helpers/fetchAll');
 const { requireRole } = require('../helpers/sessionAuth');
-const { printCierreShiftTicket } = require('../helpers/thermalPrinter');
+const { printCierreShiftTicket, printHistoricalSearchTicket } = require('../helpers/thermalPrinter');
 const { syncOrdersAndTables } = require('../helpers/shiftSync');
 
 module.exports = function(io) {
@@ -534,6 +534,7 @@ module.exports = function(io) {
         search,
         shift,
         paymentStatus,
+        paymentMethod,
         orderType,
         archived,
         limit = 50,
@@ -601,6 +602,67 @@ module.exports = function(io) {
         params.push(orderType);
         whereClauses.push(`orders.type = $${params.length}`);
       }
+      if (paymentMethod && paymentMethod !== 'todos' && paymentMethod !== 'all') {
+        const normPm = String(paymentMethod)
+          .trim()
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '');
+        const normSql = (col) => `translate(LOWER(TRIM(COALESCE(${col}, ''))), 'áéíóúü', 'aeiouu')`;
+        const realPaymentCond = `(
+          COALESCE(op.amount_paid_usd, 0) > 0
+          OR COALESCE(op.cash_tendered_usd, 0) > 0
+          OR COALESCE(op.cash_tendered_cop, 0) > 0
+          OR COALESCE(op.cash_tendered_bs, 0) > 0
+        )`;
+
+        if (normPm === 'credito') {
+          whereClauses.push(`(
+            orders.payment_status = 'credito'
+            OR ${normSql('orders.payment_method')} = 'credito'
+            OR EXISTS (
+              SELECT 1 FROM order_payments op
+              WHERE op.order_id = orders.id
+                AND ${normSql('op.payment_method')} = 'credito'
+            )
+          )`);
+        } else if (normPm === 'mixto') {
+          whereClauses.push(`(
+            (
+              SELECT COUNT(DISTINCT ${normSql('op.payment_method')})
+              FROM order_payments op
+              WHERE op.order_id = orders.id
+                AND ${realPaymentCond}
+                AND NULLIF(TRIM(COALESCE(op.payment_method, '')), '') IS NOT NULL
+            ) > 1
+            OR (
+              NOT EXISTS (
+                SELECT 1 FROM order_payments op
+                WHERE op.order_id = orders.id AND ${realPaymentCond}
+              )
+              AND ${normSql('orders.payment_method')} = 'mixto'
+            )
+          )`);
+        } else {
+          params.push(normPm);
+          const pmIdx = params.length;
+          whereClauses.push(`(
+            EXISTS (
+              SELECT 1 FROM order_payments op
+              WHERE op.order_id = orders.id
+                AND ${realPaymentCond}
+                AND ${normSql('op.payment_method')} = $${pmIdx}
+            )
+            OR (
+              NOT EXISTS (
+                SELECT 1 FROM order_payments op
+                WHERE op.order_id = orders.id AND ${realPaymentCond}
+              )
+              AND ${normSql('orders.payment_method')} = $${pmIdx}
+            )
+          )`);
+        }
+      }
       if (archived === 'archived') {
         whereClauses.push(`orders.archived_at IS NOT NULL`);
       } else if (archived === 'active') {
@@ -652,7 +714,7 @@ module.exports = function(io) {
       const totalPaidUSD = parseFloat(countRows[0]?.total_paid_usd || 0);
 
       // 2. Paginación segura
-      const parsedLimit = Math.min(Math.max(1, parseInt(limit, 10) || 50), 300);
+      const parsedLimit = Math.min(Math.max(1, parseInt(limit, 10) || 50), 1000);
       const parsedPage = Math.max(1, parseInt(page, 10) || 1);
       const offset = (parsedPage - 1) * parsedLimit;
       const totalPages = Math.max(1, Math.ceil(totalCount / parsedLimit));
@@ -729,13 +791,23 @@ module.exports = function(io) {
         createdAt: ord.created_at,
         paymentHistory: paymentsRows
           .filter((pm) => pm.order_id === ord.id)
-          .map((pm) => ({
+          .map((pm) => {
+            const isRealPayment =
+              parseFloat(pm.amount_paid_usd || 0) > 0 ||
+              parseFloat(pm.cash_tendered_usd || 0) > 0 ||
+              parseFloat(pm.cash_tendered_cop || 0) > 0 ||
+              parseFloat(pm.cash_tendered_bs || 0) > 0;
+            const hasChange =
+              parseFloat(pm.change_given_usd || 0) > 0 ||
+              parseFloat(pm.change_given_cop || 0) > 0 ||
+              parseFloat(pm.change_given_bs || 0) > 0;
+            return {
             id: pm.id,
             orderId: pm.order_id,
             payerName: pm.payer_name || 'Cliente General',
             paymentMethod: pm.payment_method,
             method: pm.payment_method,
-            entryType: (parseFloat(pm.change_given_usd || 0) > 0 || parseFloat(pm.change_given_cop || 0) > 0 || parseFloat(pm.change_given_bs || 0) > 0) ? 'change' : 'payment',
+            entryType: (!isRealPayment && hasChange) ? 'change' : 'payment',
             currency: (parseFloat(pm.cash_tendered_cop || 0) > 0 || parseFloat(pm.change_given_cop || 0) > 0 || (pm.payment_method && (pm.payment_method.includes('COP') || pm.payment_method.includes('Bancolombia') || pm.payment_method.includes('Nequi'))))
               ? 'COP'
               : (parseFloat(pm.cash_tendered_bs || 0) > 0 || parseFloat(pm.change_given_bs || 0) > 0 || (pm.payment_method && (pm.payment_method.includes('Bs') || pm.payment_method.includes('Movil') || pm.payment_method.includes('Debito') || pm.payment_method.includes('Tarjeta de Crédito'))))
@@ -752,7 +824,8 @@ module.exports = function(io) {
             bsRate: parseFloat(pm.bs_rate) || 36.5,
             itemIds: pm.item_ids || [],
             createdAt: pm.created_at,
-          })),
+          };
+          }),
         items: itemsRows
           .filter((it) => it.order_id === ord.id)
           .map((it) => ({
@@ -798,6 +871,25 @@ module.exports = function(io) {
     } catch (err) {
       console.error('Error al consultar comandas históricas:', err);
       res.status(500).json({ error: 'Error al consultar historial de comandas' });
+    }
+  });
+
+  // Imprimir lista compacta de búsqueda de comandas históricas (solo impresoras configuradas en 80mm)
+  router.post('/comandas-historicas/imprimir', requireRole('caja', 'admin'), async (req, res) => {
+    try {
+      const { orders, filters = {}, targetPrinter = 'cocina', exchangeRates = {} } = req.body || {};
+      if (!Array.isArray(orders) || orders.length === 0) {
+        return res.status(400).json({ error: 'No hay comandas en la búsqueda para imprimir.' });
+      }
+      const result = await printHistoricalSearchTicket(orders, filters, targetPrinter, exchangeRates);
+      if (!result.printed) {
+        return res.status(502).json({ error: 'No se pudo conectar con la impresora térmica 80mm seleccionada.' });
+      }
+      res.json({ success: true, printed: result.printed, results: result.results });
+    } catch (err) {
+      console.error('Error al imprimir búsqueda histórica:', err);
+      const status = err.statusCode || 500;
+      res.status(status).json({ error: err.message || 'Error al imprimir lista de búsqueda.' });
     }
   });
 

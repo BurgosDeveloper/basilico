@@ -72,8 +72,9 @@ async function fetchAllOrders(user = null) {
     const hasCop = orderRawPayments.some((p) => Number(p.cash_tendered_cop) > 0 || Number(p.change_given_cop) > 0);
     const maxChangeToleranceUSD = Math.max(0.05, hasCop && copRateOrd > 0 ? 1000 / copRateOrd : 0.05);
     const isAlreadyClosedPaid = Boolean(ord.archived_at) || (ord.status === 'entregada' && ord.payment_status === 'pagado');
-    const pendingChangeUSD = isAlreadyClosedPaid ? 0 : Math.max(0, totals.tenderedUSD - totalUSD - totals.changeGivenUSD);
-    const hasPendingChange = !isAlreadyClosedPaid && pendingChangeUSD > maxChangeToleranceUSD;
+    const rawPendingChangeUSD = isAlreadyClosedPaid ? 0 : Math.max(0, totals.tenderedUSD - totalUSD - totals.changeGivenUSD);
+    const hasPendingChange = !isAlreadyClosedPaid && rawPendingChangeUSD > maxChangeToleranceUSD;
+    const pendingChangeUSD = hasPendingChange ? rawPendingChangeUSD : 0;
     const isCovered = rawPaidUSD > 0 && (rawPaidUSD >= totalUSD - 0.05) && !hasPendingChange;
     const resolvedPaymentStatus = ord.payment_status === 'credito'
       ? 'credito'
@@ -104,13 +105,23 @@ async function fetchAllOrders(user = null) {
       deliveryFeeUSD: parseFloat(ord.delivery_fee_usd) || 0,
       shift: ord.shift || 'noche',
       createdAt: ord.created_at,
-      paymentHistory: orderRawPayments.map((pm) => ({
+      paymentHistory: orderRawPayments.map((pm) => {
+        const isRealPayment =
+          parseFloat(pm.amount_paid_usd || 0) > 0 ||
+          parseFloat(pm.cash_tendered_usd || 0) > 0 ||
+          parseFloat(pm.cash_tendered_cop || 0) > 0 ||
+          parseFloat(pm.cash_tendered_bs || 0) > 0;
+        const hasChange =
+          parseFloat(pm.change_given_usd || 0) > 0 ||
+          parseFloat(pm.change_given_cop || 0) > 0 ||
+          parseFloat(pm.change_given_bs || 0) > 0;
+        return {
         id: pm.id,
         orderId: pm.order_id,
         payerName: pm.payer_name || 'Cliente General',
         paymentMethod: pm.payment_method,
         method: pm.payment_method,
-        entryType: (parseFloat(pm.change_given_usd || 0) > 0 || parseFloat(pm.change_given_cop || 0) > 0 || parseFloat(pm.change_given_bs || 0) > 0) ? 'change' : 'payment',
+        entryType: (!isRealPayment && hasChange) ? 'change' : 'payment',
         currency: (parseFloat(pm.cash_tendered_cop || 0) > 0 || parseFloat(pm.change_given_cop || 0) > 0 || (pm.payment_method && (pm.payment_method.includes('COP') || pm.payment_method.includes('Bancolombia') || pm.payment_method.includes('Nequi'))))
           ? 'COP'
           : (parseFloat(pm.cash_tendered_bs || 0) > 0 || parseFloat(pm.change_given_bs || 0) > 0 || (pm.payment_method && (pm.payment_method.includes('Bs') || pm.payment_method.includes('Movil') || pm.payment_method.includes('Debito') || pm.payment_method.includes('Tarjeta de Crédito'))))
@@ -127,7 +138,8 @@ async function fetchAllOrders(user = null) {
         bsRate: parseFloat(pm.bs_rate) || 36.5,
         itemIds: pm.item_ids || [],
         createdAt: pm.created_at,
-      })),
+      };
+      }),
       items: items
         .filter((it) => it.order_id === ord.id)
         .map((it) => ({
